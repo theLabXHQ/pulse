@@ -24,6 +24,7 @@ import (
 	"github.com/theLabXHQ/pulse/internal/logx"
 	"github.com/theLabXHQ/pulse/internal/output"
 	"github.com/theLabXHQ/pulse/internal/probe"
+	"github.com/theLabXHQ/pulse/internal/techdetect"
 	"github.com/theLabXHQ/pulse/internal/version"
 )
 
@@ -289,6 +290,7 @@ func execute(o *Options, env Env, log *logx.Logger, src input.Source, startLine 
 		IncludeBody:        o.IncludeBody,
 		Favicon:            o.Fields.Favicon,
 		Tech:               o.Fields.Tech,
+		TechDetector:       &techdetect.Detector{},
 		CDN:                o.Fields.CDN || o.JSON || o.CSV || o.rules.HasCDNRules() || o.ExcludeCDN,
 		ExcludeCDN:         o.ExcludeCDN,
 		ASN:                asnSrc,

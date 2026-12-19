@@ -1,0 +1,4 @@
+http://127.0.0.1:PLAIN/ [200] [178] [text/html] [Golden Page] [nginx/1.25.3] [MySQL,Nginx:1.25.3,PHP:8.1.2,WordPress:6.4.2] [127.0.0.1] [HTTP/1.1] [1441175517] [1] [10]
+http://127.0.0.1:PLAIN/redir [302] [29] [text/html] [/final] [127.0.0.1] [HTTP/1.1] [1] [2]
+https://127.0.0.1:TLS/ [200] [178] [text/html] [Golden Page] [nginx/1.25.3] [MySQL,Nginx:1.25.3,PHP:8.1.2,WordPress:6.4.2] [127.0.0.1] [HTTP/1.1] [tls13] [1441175517] [1] [10]
+https://127.0.0.1:TLS/redir [302] [29] [text/html] [/final] [127.0.0.1] [HTTP/1.1] [tls13] [1] [2]

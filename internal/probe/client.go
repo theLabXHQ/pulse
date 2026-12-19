@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"net/url"
 	"strconv"
@@ -40,8 +41,25 @@ type Options struct {
 	KeepAlive           bool   // reuse connections across probes of the same host
 	MaxIdleConns        int
 	SNI                 string
-	Deny                []netip.Prefix // never connect to these addresses
-	Resolver            dns.Resolver
+	Deny                []netip.Prefix // never connect to these addresses (checked on resolved IPs)
+	// Resolver resolves hostnames before dialing. It may be nil only when
+	// DialContext is set: hostnames are then passed to DialContext
+	// unresolved ("host:port") and Deny applies to IP literals only.
+	Resolver dns.Resolver
+	// DialContext, if set, opens every TCP connection the client makes
+	// (HTTP transport incl. proxies, -unsafe/raw requests, pipelining,
+	// uTLS impersonation) instead of a net.Dialer. addr is "ip:port"
+	// unless Resolver is nil.
+	DialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+	// Allow, if set, is asked before any packet is sent for a URL: the
+	// first request of each attempt (purpose from WithPurpose, default
+	// PurposeTarget), every redirect hop (PurposeRedirect), raw requests
+	// and pipelining checks. An error denies it: a first request fails
+	// with ClassPolicy, a redirect is not followed (warning
+	// "redirect_denied").
+	Allow func(ctx context.Context, u *url.URL, purpose string) error
+	// NoEnvProxy ignores HTTP_PROXY/HTTPS_PROXY/NO_PROXY when Proxy is "".
+	NoEnvProxy bool
 	// BeforeAttempt is called before every scheme attempt and retry (not
 	// before redirect hops); it is where rate limits are applied. An error
 	// aborts the attempt as canceled.
@@ -66,7 +84,7 @@ var DefaultUserAgent = chromeUA("Windows NT 10.0; Win64; x64", currentMajor(time
 
 // New builds a Client.
 func New(opts Options) (*Client, error) {
-	if opts.Resolver == nil {
+	if opts.Resolver == nil && opts.DialContext == nil {
 		return nil, errors.New("probe: resolver is required")
 	}
 	if opts.Timeout <= 0 {
@@ -131,6 +149,8 @@ func New(opts Options) (*Client, error) {
 		}
 		t.Proxy = http.ProxyURL(pu)
 		c.proxyHost = strings.ToLower(pu.Hostname())
+	} else if opts.NoEnvProxy {
+		t.Proxy = nil
 	} else {
 		t.Proxy = http.ProxyFromEnvironment
 		if p, _ := http.ProxyFromEnvironment(&http.Request{URL: &url.URL{Scheme: "https", Host: "example.com"}}); p != nil {
@@ -160,8 +180,13 @@ func (c *Client) Resolve(ctx context.Context, host string) ([]netip.Addr, error)
 	if ip, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
 		return []netip.Addr{ip.Unmap()}, nil
 	}
+	if c.opts.Resolver == nil {
+		return nil, errNoResolver
+	}
 	return c.opts.Resolver.Lookup(ctx, host)
 }
+
+var errNoResolver = errors.New("probe: no resolver (names are resolved by the dialer)")
 
 // CNAME returns the CNAME chain of host when the resolver can tell.
 func (c *Client) CNAME(ctx context.Context, host string) []string {
@@ -267,6 +292,9 @@ func (c *Client) dial(ctx context.Context, network, addr string) (net.Conn, erro
 	var ips []netip.Addr
 	if ip, perr := netip.ParseAddr(host); perr == nil {
 		ips = []netip.Addr{ip.Unmap()}
+	} else if c.opts.Resolver == nil {
+		// No resolver: the injected dialer resolves (and vets) the name.
+		return c.connect(ctx, network, addr)
 	} else {
 		tr := traceFrom(ctx)
 		t0 := time.Now()
@@ -295,9 +323,44 @@ func (c *Client) dial(ctx context.Context, network, addr string) (net.Conn, erro
 	case 0:
 		return nil, policyErr
 	case 1:
-		return c.dialer.DialContext(ctx, network, targets[0])
+		return c.connect(ctx, network, targets[0])
 	}
 	return c.raceDial(ctx, network, targets)
+}
+
+// connect opens one connection with the injected DialContext or the
+// client's net.Dialer. net.Dialer reports ConnectStart/ConnectDone to an
+// httptrace in ctx by itself; for an injected dialer they are reported
+// here (repeats from a dialer that is itself a net.Dialer are harmless:
+// the trace keeps the first start and the first successful done).
+func (c *Client) connect(ctx context.Context, network, addr string) (net.Conn, error) {
+	if c.opts.DialContext == nil {
+		return c.dialer.DialContext(ctx, network, addr)
+	}
+	hooks := httptrace.ContextClientTrace(ctx)
+	if hooks != nil && hooks.ConnectStart != nil {
+		hooks.ConnectStart(network, addr)
+	}
+	conn, err := c.opts.DialContext(ctx, network, addr)
+	if err == nil && conn == nil {
+		err = errors.New("probe: DialContext returned no connection")
+	}
+	if hooks != nil && hooks.ConnectDone != nil {
+		hooks.ConnectDone(network, addr, err)
+	}
+	return conn, err
+}
+
+// allow applies Options.Allow to u. The error it returns classifies as
+// ClassPolicy.
+func (c *Client) allow(ctx context.Context, u *url.URL, purpose string) error {
+	if c.opts.Allow == nil {
+		return nil
+	}
+	if err := c.opts.Allow(ctx, u, purpose); err != nil {
+		return &Error{Class: ClassPolicy, Phase: PhasePolicy, Err: fmt.Errorf("%s denied: %w", u.Redacted(), err)}
+	}
+	return nil
 }
 
 const (
@@ -323,7 +386,7 @@ func (c *Client) raceDial(ctx context.Context, network string, targets []string)
 		next++
 		pending++
 		go func() {
-			conn, err := c.dialer.DialContext(ctx, network, targets[i])
+			conn, err := c.connect(ctx, network, targets[i])
 			ch <- result{i, conn, err}
 		}()
 	}

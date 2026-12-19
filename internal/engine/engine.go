@@ -55,8 +55,12 @@ type Config struct {
 	IncludeBody    bool
 	Favicon        bool
 	Tech           bool
-	CDN            bool    // look up cdn/waf/cloud provider of the connected IP
-	CDNDB          *cdn.DB // overrides the embedded ranges (tests)
+	// TechDetector implements Tech. The engine does not link a detector
+	// itself (see TechDetector); with Tech set and no detector, tech
+	// detection is off and a warning is logged.
+	TechDetector TechDetector
+	CDN          bool    // look up cdn/waf/cloud provider of the connected IP
+	CDNDB        *cdn.DB // overrides the embedded ranges (tests)
 	// ExcludeCDN probes only ports 80 and 443 of CDN/WAF addresses (-ec):
 	// edges answer the same on every port. Cloud ranges are not excluded.
 	ExcludeCDN       bool
@@ -75,8 +79,25 @@ type Config struct {
 	EnrichWorkers    int
 	StoreDir         string
 
+	// AllowDiscovered, if set, vetoes names found by Discover before they
+	// are queued: a non-nil error drops the name. (Every request is also
+	// checked by the probe client's Allow hook.)
+	AllowDiscovered func(ctx context.Context, host string) error
+	// KeepRaw attaches the response headers, body (up to the body limit)
+	// and TLS state to each successful result (output.Result.Raw), for
+	// in-process consumers. It costs a copy of every kept body.
+	KeepRaw bool
+
 	StartLine int64                                // first input line (resume)
 	Logf      func(level, format string, a ...any) // diagnostics; may be nil
+}
+
+// TechDetector detects technologies from a response. Implementations must
+// be safe for concurrent use. It is an interface so that the engine (and
+// pkg/pulse) do not link the Wappalyzer fingerprint data: the CLI plugs in
+// internal/techdetect.
+type TechDetector interface {
+	Detect(h http.Header, body []byte) ([]string, error)
 }
 
 // Stats are live counters, safe to read concurrently.
@@ -134,7 +155,7 @@ type Engine struct {
 	pace     *pacer
 	breaker  *lru.Cache[string, int]
 	track    *tracker
-	tech     extract.TechDetector
+	tech     TechDetector
 	cdn      *cdn.DB // nil unless Config.CDN
 	disc     *discoverer
 	adapt    *adaptive
@@ -168,6 +189,12 @@ func New(cfg Config, client *probe.Client, out chan<- *output.Result) *Engine {
 	if cfg.Rules == nil {
 		cfg.Rules = &match.Rules{}
 	}
+	if cfg.Tech && cfg.TechDetector == nil {
+		if cfg.Logf != nil {
+			cfg.Logf("warn", "tech detection unavailable: no detector configured")
+		}
+		cfg.Tech = false
+	}
 	e := &Engine{
 		cfg:      cfg,
 		client:   client,
@@ -176,6 +203,7 @@ func New(cfg Config, client *probe.Client, out chan<- *output.Result) *Engine {
 		track:    newTracker(cfg.StartLine),
 		seen:     make(map[uint64]struct{}),
 		inflight: make(chan struct{}, cfg.MaxInflight),
+		tech:     cfg.TechDetector,
 	}
 	if cfg.FilterDuplicates {
 		e.dup = newDupFilter()
@@ -677,7 +705,7 @@ func (e *Engine) run(ctx context.Context, t *task, buf *bytes.Buffer, enrich cha
 		e.fail(t, f)
 		return
 	}
-	e.discover(t, r) // before any filter: a filtered page's certificate still names hosts
+	e.discover(ctx, t, r) // before any filter: a filtered page's certificate still names hosts
 	e.Stats.Alive.Add(1)
 
 	res := e.buildResult(t, r)
@@ -714,8 +742,15 @@ func (e *Engine) run(ctx context.Context, t *task, buf *bytes.Buffer, enrich cha
 	if e.cfg.IncludeBody {
 		res.Body = string(text)
 	}
+	var body []byte // r.Body aliases buf: keep a copy for what outlives this call
+	if enrich != nil || e.cfg.KeepRaw {
+		body = bytes.Clone(r.Body)
+	}
+	if e.cfg.KeepRaw {
+		res.Raw = &output.Raw{Header: r.Header, Body: body, TLS: r.TLS}
+	}
 	if enrich != nil {
-		j := &enrichJob{t: t, res: res, body: bytes.Clone(r.Body), header: r.Header, status: rawHeaders}
+		j := &enrichJob{t: t, res: res, body: body, header: r.Header, status: rawHeaders}
 		select {
 		case enrich <- j:
 			handedOff = true
@@ -808,17 +843,17 @@ func (e *Engine) enrich(ctx context.Context, j *enrichJob, buf *bytes.Buffer) {
 		j.res.CNAME = e.client.CNAME(ctx, j.res.Host)
 	}
 	if e.cfg.VHost {
-		j.res.VHost = e.vhost(ctx, j.res, buf)
+		j.res.VHost = e.vhost(probe.WithPurpose(ctx, probe.PurposeVHost), j.res, buf)
 	}
 	if e.cfg.Pipeline && e.BeforeAttempt(ctx) == nil {
-		j.res.Pipeline = e.client.Pipeline(ctx, j.res.Scheme, j.res.Host, j.res.Port)
+		j.res.Pipeline = e.client.Pipeline(probe.WithPurpose(ctx, probe.PurposePipeline), j.res.Scheme, j.res.Host, j.res.Port)
 	}
 	if e.cfg.Favicon {
 		page := j.res.URL
 		if j.res.FinalURL != "" {
 			page = j.res.FinalURL
 		}
-		j.res.Favicon = e.favicon(ctx, page, j.body, buf)
+		j.res.Favicon = e.favicon(probe.WithPurpose(ctx, probe.PurposeFavicon), page, j.body, buf)
 	}
 	if e.cfg.Rules.HasFaviconRules() {
 		mmh3 := ""

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -27,6 +28,9 @@ func (c *Client) Pipeline(ctx context.Context, scheme, host string, port int) bo
 	}
 	if port == 0 {
 		port = target.DefaultPort(scheme)
+	}
+	if c.allow(ctx, &url.URL{Scheme: scheme, Host: target.HostPort(host, port), Path: "/"}, purposeOf(ctx)) != nil {
+		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.opts.Timeout)
 	defer cancel()

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"net/netip"
 	"strings"
 	"sync"
@@ -88,7 +89,7 @@ func (d *discoverer) empty() bool {
 // discover queues the names a successful response reveals. It runs on a
 // worker before the task finishes, so the task's input line stays open
 // (resume) until every queued name has been dispatched.
-func (e *Engine) discover(t *task, r *probe.Response) {
+func (e *Engine) discover(ctx context.Context, t *task, r *probe.Response) {
 	d := e.disc
 	if d == nil || t.depth >= d.cfg.MaxDepth {
 		return
@@ -97,6 +98,9 @@ func (e *Engine) discover(t *task, r *probe.Response) {
 	add := func(name, kind string) {
 		name = strings.TrimPrefix(strings.TrimSuffix(strings.ToLower(name), "."), "*.")
 		if name == src || !extract.ValidHostname(name) || !d.inScope(src, name) {
+			return
+		}
+		if e.cfg.AllowDiscovered != nil && e.cfg.AllowDiscovered(ctx, name) != nil {
 			return
 		}
 		if d.push(discovery{host: name, line: t.line, depth: t.depth + 1, via: kind + ":" + src}) {

@@ -45,7 +45,7 @@ happens with `pulse.v2`.
 | `headers` | map? | `-irh`/`-irr` (lower-case keys) |
 | `body` | string? | `-irr` |
 | `stored_response_path` | string? | `-sr` |
-| `warnings` | string[]? | `body_timeout`, `body_read_error`, `redirect_loop`, `too_many_redirects`, `invalid_redirect_location`, `undecoded_content_encoding`, `tls_impersonated` (the `-tls-impersonate` retry worked), `asn_lookup_failed`, `malformed_headers` (control characters in headers, parsed leniently) |
+| `warnings` | string[]? | `body_timeout`, `body_read_error`, `redirect_loop`, `too_many_redirects`, `invalid_redirect_location`, `undecoded_content_encoding`, `tls_impersonated` (the `-tls-impersonate` retry worked), `asn_lookup_failed`, `malformed_headers` (control characters in headers, parsed leniently), `redirect_denied` (library only: the caller's `Allow` hook vetoed the redirect target; the redirect response is the result) |
 | `failed` | bool? | failed results, only output with `-probe` |
 | `error` | `{class,phase,message}`? | when `failed` |
 

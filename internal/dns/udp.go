@@ -66,6 +66,16 @@ func newUDPClient(servers []netip.AddrPort, preferV6 bool, fallback *net.Resolve
 	return c, nil
 }
 
+// close closes the client's sockets, which ends their read loops.
+func (c *udpClient) close() {
+	if c == nil {
+		return
+	}
+	for _, s := range c.socks {
+		_ = s.pc.Close()
+	}
+}
+
 func (s *udpSock) readLoop(servers []netip.AddrPort) {
 	buf := make([]byte, 65535)
 	for {

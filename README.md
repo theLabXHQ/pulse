@@ -309,6 +309,7 @@ Shortened for reading — every field, every error class and the compatibility r
 - Exit codes: `0` done, `1` runtime error, `2` usage error, `130` interrupted.
 - Input is deduplicated (about 40 bytes per unique target); for lists of 100M+ lines use `-sd` with `sort -u`.
 - Not included: JARM and screenshots.
+- Go library: `github.com/theLabXHQ/pulse/pkg/pulse` probes in-process, with your own dialer, resolver and scope checks — see [docs/LIBRARY.md](docs/LIBRARY.md).
 
 # License
 

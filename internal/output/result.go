@@ -3,6 +3,8 @@
 package output
 
 import (
+	"crypto/tls"
+	"net/http"
 	"time"
 
 	"github.com/theLabXHQ/pulse/internal/probe"
@@ -58,6 +60,10 @@ type Result struct {
 	Failed         bool                `json:"failed,omitempty"`
 	Error          *ErrorInfo          `json:"error,omitempty"`
 
+	// Raw is the response as received, for in-process consumers (set only
+	// when the engine's KeepRaw is on). It is never serialized.
+	Raw *Raw `json:"-"`
+
 	// OnWritten, if set, is called once the result has been written and
 	// flushed (resume accounting: a line counts as done only when its
 	// output is durable). It is never called if writing fails.
@@ -101,4 +107,13 @@ type ErrorInfo struct {
 	Class   probe.Class `json:"class"`
 	Phase   probe.Phase `json:"phase,omitempty"`
 	Message string      `json:"message"`
+}
+
+// Raw is the final response of a successful probe as received: headers,
+// the decoded body up to the body size limit (raw bytes, not converted to
+// UTF-8) and the TLS connection state (nil for plain HTTP).
+type Raw struct {
+	Header http.Header
+	Body   []byte
+	TLS    *tls.ConnectionState
 }

@@ -95,6 +95,11 @@ func (c *Client) rawRoundTrip(ctx context.Context, request []byte, lenient bool,
 		path = "/"
 	}
 	u := target.BuildURL(scheme, host, port, path)
+	if pu, err := url.Parse(u); err != nil {
+		return nil, &Failure{Error: &Error{Class: ClassInvalid, Phase: PhaseRequest, Err: err}, URL: u}
+	} else if err := c.allow(ctx, pu, purposeOf(ctx)); err != nil {
+		return nil, &Failure{Error: err.(*Error), URL: u}
+	}
 	tr := newAttemptTrace()
 	ctx = tr.with(ctx)
 	resp, conn, state, err := c.rawExchange(ctx, request, lenient, method, scheme, host, port)

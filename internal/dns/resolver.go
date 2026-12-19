@@ -149,6 +149,18 @@ func New(opts Options) *CachingResolver {
 	return r
 }
 
+// Close releases the resolver's UDP sockets and their reader goroutines.
+// The resolver must not be used after Close. The CLI never closes its
+// resolver (the process exits); library users of pkg/pulse do.
+func (r *CachingResolver) Close() {
+	for _, u := range []*udpClient{r.udp, r.fb} {
+		u.close()
+	}
+	if r.sys != nil {
+		r.sys.udp.close()
+	}
+}
+
 // CheckSystem switches to the fallback servers if the system resolver does
 // not answer at all within timeout. Any answer, NXDOMAIN included, counts
 // as alive. The name is random so that a forwarder answering only from its

@@ -213,6 +213,30 @@ func (c *Client) attempt(ctx context.Context, s Spec, scheme string, buf *bytes.
 
 type hostKey struct{}
 
+type purposeKey struct{}
+
+// Purposes passed to Options.Allow.
+const (
+	PurposeTarget     = "target"     // first request of a probe attempt
+	PurposeRedirect   = "redirect"   // a redirect hop about to be followed
+	PurposeFavicon    = "favicon"    // favicon enrichment
+	PurposeVHost      = "vhost"      // -vhost check
+	PurposePipeline   = "pipeline"   // -pipeline check
+	PurposeDiscovered = "discovered" // a name found by -tls-probe/-csp-probe (engine)
+)
+
+// WithPurpose labels requests made with ctx for Options.Allow.
+func WithPurpose(ctx context.Context, purpose string) context.Context {
+	return context.WithValue(ctx, purposeKey{}, purpose)
+}
+
+func purposeOf(ctx context.Context) string {
+	if p, ok := ctx.Value(purposeKey{}).(string); ok {
+		return p
+	}
+	return PurposeTarget
+}
+
 type authKey struct{}
 
 // WithHost makes requests made with ctx send host as the Host header (the
@@ -285,6 +309,9 @@ func (c *Client) fetch(ctx context.Context, rt http.RoundTripper, method, rawURL
 	var chain []Hop
 	var warnings []string
 
+	if err := c.allow(ctx, u, purposeOf(ctx)); err != nil {
+		return nil, &Failure{Error: err.(*Error), URL: firstURL}
+	}
 	for hop := 0; ; hop++ {
 		tr := newAttemptTrace()
 		req, err := c.newRequest(tr.with(ctx), method, u)
@@ -319,6 +346,10 @@ func (c *Client) fetch(ctx context.Context, rt http.RoundTripper, method, rawURL
 		if follow && hop+1 > c.opts.MaxRedirects {
 			follow = false
 			warnings = append(warnings, string(ClassTooManyRedirs))
+		}
+		if follow && c.allow(ctx, next, PurposeRedirect) != nil {
+			follow = false
+			warnings = append(warnings, "redirect_denied")
 		}
 		if follow {
 			drain(resp.Body, 64<<10)

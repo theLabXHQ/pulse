@@ -95,6 +95,11 @@ func (e *Error) Transient() bool {
 	return false
 }
 
+// ErrDenied may be returned (wrapped) by an injected DialContext, resolver
+// or Allow hook to mark a refusal by the caller's network policy: such
+// failures are reported as ClassPolicy.
+var ErrDenied = errors.New("denied by policy")
+
 // errPolicy marks dials refused by the network policy.
 type errPolicy struct{ ip string }
 
@@ -111,7 +116,7 @@ func classify(err error, tr *attemptTrace, proxied bool) *Error {
 	mk := func(c Class, p Phase) *Error { return &Error{Class: c, Phase: p, Err: err} }
 
 	var pol errPolicy
-	if errors.As(err, &pol) {
+	if errors.As(err, &pol) || errors.Is(err, ErrDenied) {
 		return mk(ClassPolicy, PhasePolicy)
 	}
 	var dnsErr *net.DNSError
