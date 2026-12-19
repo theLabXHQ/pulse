@@ -1,5 +1,5 @@
 # Reproducible builds: no cgo, trimmed paths, no VCS stamping, fixed version.
-VERSION ?= 0.1.0
+VERSION ?= 0.2.0
 PKG      = github.com/theLabXHQ/pulse
 LDFLAGS  = -s -w -buildid= -X $(PKG)/internal/version.Version=$(VERSION)
 GOFLAGS  = -trimpath -buildvcs=false
